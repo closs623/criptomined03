@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CryptoMine - Plataforma de Inversión Sincronizada (Back4App)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@3.7.1/dist/chart.min.js"></script>
+    
+    <script src="https://unpkg.com/parse/dist/parse.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        'primary-dark': '#1f2937', 
+                        'accent-crypto': '#34d399', 
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Estilos CSS */
+        body::-webkit-scrollbar { width: 8px; }
+        body::-webkit-scrollbar-track { background: #111827; }
+        body::-webkit-scrollbar-thumb { background: #34d399; border-radius: 4px; }
+        body::-webkit-scrollbar-thumb:hover { background: #10b981; }
+        @keyframes pulse-crypto { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+        .animate-crypto-pulse { animation: pulse-crypto 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        .admin-table-container { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .admin-table th, .admin-table td { min-width: 120px; max-width: 300px; }
+        #btcPriceChart-container, #balanceChart-container { position: relative; height: 100%; min-height: 250px; }
+    </style>
+</head>
+
+<body class="bg-gray-900 text-gray-100 min-h-screen font-sans">
+
+    <nav class="bg-primary-dark shadow-lg sticky top-0 z-10"> <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-16">
+                <div class="flex">
+                    <div class="flex-shrink-0 flex items-center">
+                        <span class="text-2xl font-bold text-accent-crypto">CryptoMine</span>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-2 sm:space-x-4"> <button id="theme-toggle-btn" class="p-2 rounded-full text-gray-400 hover:text-white bg-gray-700 hover:bg-gray-600 transition duration-150" title="Cambiar Tema">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path id="theme-icon" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
+                    </button>
+                    <select id="lang-selector" class="bg-gray-700 text-gray-100 rounded-md py-1 px-2 focus:ring-accent-crypto focus:border-accent-crypto text-sm"></select> <button id="logout-btn" class="text-sm font-medium text-red-400 hover:text-red-500 transition duration-150 ease-in-out hidden"></button>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <main id="app-container" class="max-w-7xl mx-auto py-8 sm:py-12 px-4 sm:px-6 lg:px-8"> <h1 class="text-center text-3xl font-extrabold text-accent-crypto animate-pulse-crypto">Cargando...</h1>
+    </main>
+
+    <footer class="bg-primary-dark mt-12 border-t border-gray-700">
+        <div class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8 text-center text-sm text-gray-400">
+            &copy; 2025 CryptoMine. Todos los derechos reservados.
+            <div class="mt-2 space-x-4">
+                <a href="#" class="hover:text-accent-crypto transition duration-150" id="footer-terms">Términos de Servicio</a>
+                <span class="text-gray-600">|</span>
+                <a href="#" class="hover:text-accent-crypto transition duration-150" id="footer-privacy">Política de Privacidad</a>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // =================================================================================
+        // === 🛑 1. CONFIGURACIÓN BACK4APP: REEMPLAZA ESTOS VALORES 🛑 ===
+        // =================================================================================
+        const BACK4APP_APP_ID = "LGYI2NDZN9LXUeXPxSKsssxqF0W9pq58mXkYjiWv"; 
+        const BACK4APP_JS_KEY = "7xxgQkMlbgIGKKK3vO4eZJLWMHty8fMZxUMucTpf"; 
+        // =================================================================================
+
+        // Inicialización de Back4App/Parse
+        Parse.initialize(BACK4APP_APP_ID, BACK4APP_JS_KEY);
+        Parse.serverURL = 'https://parseapi.back4app.com';
+        const User = Parse.User; 
+        const DepositRequest = Parse.Object.extend("DepositRequest"); // Clase para solicitudes de depósito
+        const WithdrawalRequest = Parse.Object.extend("WithdrawalRequest"); // Clase para solicitudes de retiro
+
+        // === CONFIGURACIÓN Y DATOS GLOBALES (LOCALES) ===
+        const ADMIN_EMAIL = 'admin@mineria.com';
+        const ADMIN_PASSWORD = 'adminpassword123'; 
+        const MIN_WITHDRAWAL = 16.00;
+        const DEPOSIT_WALLET_ADDRESS = '0x9Ce1fcCeE06b49c256FF9648D31963D240597dff'; 
+        const API_URL = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,binancecoin,solana,cardano&vs_currencies=usd';
+        const REFERRAL_BONUS = 0.75; 
+
+        const CONFIG_PLANS = [
+            { id: 1, name: "Miner I", cost: 10, duration: 15, dailyReturn: 1.25, thRate: 0.1 }, 
+            { id: 2, name: "Miner II", cost: 50, duration: 30, dailyReturn: 6.50, thRate: 0.5 },
+            { id: 3, name: "Miner III", cost: 100, duration: 30, dailyReturn: 13.50, thRate: 1.0 },
+            { id: 4, name: "Miner IV (PRO)", cost: 500, duration: 45, dailyReturn: 70.00, thRate: 5.5 },
+            { id: 5, name: "Miner V (VIP)", cost: 1000, duration: 60, dailyReturn: 150.00, thRate: 12.0 }
+        ];
+        
+        const CONFIG_LEVELS = [
+            { name: "Novato", minInvestment: 0, color: "text-gray-400" },
+            { name: "Bronce", minInvestment: 50, color: "text-amber-600" },
+            { name: "Plata", minInvestment: 200, color: "text-slate-300" },
+            { name: "Oro", minInvestment: 500, color: "text-yellow-400" },
+            { name: "Diamante", minInvestment: 1500, color: "text-sky-400" },
+            { name: "VIP", minInvestment: 5000, color: "text-purple-500" },
+        ];
+
+        let userState = {
+            isLoggedIn: false,
+            role: 'client',
+            email: null,
+            balance: 0.00,
+            activeContracts: [],
+            transactionHistory: [],
+            refCode: null,
+            referrals: [],
+            currentLevel: CONFIG_LEVELS[0], 
+        };
+        let platformState = {
+             platformTotalProfit: parseFloat(localStorage.getItem('platformTotalProfit') || '0.00'), 
+             announcements: JSON.parse(localStorage.getItem('announcements')) || [{ id: 1, date: Date.now(), title: "¡Bienvenido a la v6.1!", message: "Optimizaciones para visualización móvil y tablets." }],
+        };
+
+        let realTimePrices = {};
+        let currentLang = localStorage.getItem('appLang') || 'es';
+        let currentTheme = localStorage.getItem('appTheme') || 'dark';
+
+        // --- TRADUCCIONES (Fragmento, asumir el resto del código original) ---
+        const translations = { /* ... (Traducciones completas) ... */ 
+            es: { appName: "CryptoMine", loginTitle: "Iniciar Sesión", registerTitle: "Registrarse",
+                email: "Correo Electrónico", password: "Contraseña", name: "Nombre", lastName: "Apellido",
+                sex: "Sexo", age: "Edad", clientPanel: "Panel de Cliente", adminPanel: "Panel de Administrador",
+                myBalance: "Mi Saldo", investment: "Inversión", deposit: "Depósito", withdrawal: "Retiro", history: "Historial", logout: "Cerrar Sesión",
+                dailyReturn: "Ganancia Diaria", duration: "Duración", invest: "INVERTIR",
+                depositTitle: "Realizar Depósito", withdrawTitle: "Solicitar Retiro", depositWallet: "Billetera de Depósito", depositAmount: "Monto a Depositar",
+                confirmDeposit: "CONFIRMAR DEPÓSITO", withdrawAmount: "Monto a Retirar", withdrawWallet: "Billetera de Retiro", requestWithdrawal: "SOLICITAR RETIRO",
+                contractActive: "Contratos Activos", noContracts: "No hay contratos activos. ¡Invierte ahora!", minWithdrawal: "Retiro Mínimo", insufficientBalance: "Saldo insuficiente.",
+                depositSent: "Depósito de $${amount} enviado para aprobación.", withdrawalSent: "Solicitud de retiro de $${amount} enviada para aprobación.",
+                adminDashboard: "Panel de Administrador", signIn: "INICIAR SESIÓN", signUp: "REGISTRARSE", noAccount: "¿No tienes cuenta?", hasAccount: "¿Ya tienes una cuenta?",
+                loginSuccess: "Inicio de Sesión exitoso.", loginFail: "Credenciales incorrectas.", logoutSuccess: "Cerraste sesión con éxito.",
+                pendingDeposits: "Depósitos Pendientes", pendingWithdrawals: "Retiros Pendientes", earningsAdded: "Ganancias diarias añadidas: +$${amount} USD",
+                timeLeft: "Días Restantes", referralCode: "Código de Referido (Opcional)", refBonusRec: "Bono por ser referido", refBonusSent: "Bono por nuevo referido",
+                approve: "Aprobar", reject: "Rechazar",
+            },
+             en: { /* ... (Traducciones en inglés) ... */ },
+        };
+
+        const t = (key) => translations[currentLang][key] || key;
+        const appContainer = document.getElementById('app-container');
+        const logoutBtn = document.getElementById('logout-btn');
+
+        // Función de utilidad
+        function generateReferralCode() { return Math.random().toString(36).substring(2, 8).toUpperCase(); }
+        function showNotification(message, type = 'success') { console.log(`[${type.toUpperCase()}] ${message}`); alert(`[${type.toUpperCase()}] ${message}`); }
+        function savePlatformState() { localStorage.setItem('platformTotalProfit', platformState.platformTotalProfit.toFixed(2)); localStorage.setItem('announcements', JSON.stringify(platformState.announcements)); }
+        
+        // ====================================================================
+        // === 2. PERSISTENCIA DE DATOS (BACK4APP) ===
+        // ====================================================================
+        
+        /**
+         * FUNCIÓN CLAVE: Guarda TODOS los datos locales (balance, contratos, historial) en Back4App.
+         * Se llama después de cualquier modificación de datos del usuario.
+         */
+        async function saveUserStateToBack4App(userObject = User.current()) {
+            if (!userObject) return showNotification("Error: No hay sesión activa para guardar.", 'error');
+
+            try {
+                userObject.set("balance", userState.balance);
+                userObject.set("activeContracts", userState.activeContracts);
+                userObject.set("transactionHistory", userState.transactionHistory);
+                userObject.set("refCode", userState.refCode);
+                userObject.set("referrals", userState.referrals);
+                
+                await userObject.save();
+                syncUserState(); // Actualiza nivel localmente
+                renderDashboard();
+            } catch (error) {
+                console.error("Error al guardar en Back4App:", error);
+                showNotification(`Error de sincronización de datos: ${error.message}`, 'error');
+            }
+        }
+        
+        // Función para cargar el estado del usuario logueado
+        async function loadAndSyncUserState() {
+             const currentUser = User.current();
+            if (currentUser) {
+                userState.isLoggedIn = true;
+                userState.role = 'client';
+                userState.email = currentUser.get("email");
+                userState.balance = currentUser.get("balance") || 0.00; 
+                userState.activeContracts = currentUser.get("activeContracts") || [];
+                userState.transactionHistory = currentUser.get("transactionHistory") || [];
+                userState.refCode = currentUser.get("refCode") || generateReferralCode();
+                userState.referrals = currentUser.get("referrals") || [];
+
+                await checkDailyEarnings(); 
+                syncUserState();
+                return true;
+            }
+            return false;
+        }
+
+        // ====================================================================
+        // === 3. MANEJO DE AUTENTICACIÓN (BACK4APP) ===
+        // ====================================================================
+
+        function renderAuth(isRegister = false) { /* ... (Lógica de renderizado de Auth) ... */ 
+            logoutBtn.classList.add('hidden');
+            const formTitle = isRegister ? t('registerTitle') : t('loginTitle');
+            const switchLinkText = isRegister ? t('hasAccount') : t('noAccount');
+            const switchTarget = isRegister ? 'login' : 'register';
+
+            const registerFields = isRegister ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4"> <div><label for="reg-name" class="block text-sm font-medium text-gray-300">${t('name')}</label>
+                        <input type="text" id="reg-name" required class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white"></div>
+                    <div><label for="reg-last-name" class="block text-sm font-medium text-gray-300">${t('lastName')}</label>
+                        <input type="text" id="reg-last-name" required class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white"></div>
+                    <div><label for="reg-sex" class="block text-sm font-medium text-gray-300">${t('sex')}</label>
+                        <select id="reg-sex" required class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white"><option value="">Seleccionar</option><option value="M">Masculino</option><option value="F">Femenino</option></select></div>
+                    <div><label for="reg-age" class="block text-sm font-medium text-gray-300">${t('age')}</label>
+                        <input type="number" id="reg-age" min="18" max="100" required class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white"></div>
+                </div>
+                <div><label for="reg-ref-code" class="block text-sm font-medium text-gray-300">${t('referralCode')}</label>
+                    <input type="text" id="reg-ref-code" class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white uppercase" placeholder="EJ. ${generateReferralCode()}"></div>
+            ` : '';
+            
+            appContainer.innerHTML = `
+                <div class="max-w-md mx-auto bg-primary-dark p-8 rounded-xl shadow-2xl border border-gray-700">
+                    <h2 class="text-3xl font-extrabold text-center text-accent-crypto mb-6">${formTitle}</h2>
+                    
+                    <form id="${isRegister ? 'register-form' : 'login-form'}" class="space-y-4">
+                        ${registerFields}
+                        <div><label for="${isRegister ? 'reg-email' : 'login-email'}" class="block text-sm font-medium text-gray-300">${t('email')}</label>
+                            <input type="email" id="${isRegister ? 'reg-email' : 'login-email'}" required class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white focus:outline-none focus:ring-accent-crypto focus:border-accent-crypto"></div>
+                        <div><label for="${isRegister ? 'reg-password' : 'login-password'}" class="block text-sm font-medium text-gray-300">${t('password')}</label>
+                            <input type="password" id="${isRegister ? 'reg-password' : 'login-password'}" required class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white focus:outline-none focus:ring-accent-crypto focus:border-accent-crypto"></div>
+                        
+                        <button type="submit" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-gray-900 bg-accent-crypto hover:bg-emerald-500 focus:outline-none transition duration-150">
+                            ${isRegister ? t('signUp') : t('signIn')}
+                        </button>
+                    </form>
+                    <p class="mt-4 text-center text-sm text-gray-400">
+                        <a href="#" id="switch-auth-mode" data-mode="${switchTarget}" class="font-medium text-accent-crypto hover:text-emerald-500">${switchLinkText}</a>
+                    </p>
+                </div>
+            `;
+            document.getElementById('switch-auth-mode').addEventListener('click', (e) => {
+                e.preventDefault();
+                renderAuth(e.target.dataset.mode === 'register');
+            });
+            if (isRegister) {
+                document.getElementById('register-form').addEventListener('submit', handleRegister);
+            } else {
+                document.getElementById('login-form').addEventListener('submit', handleLogin);
+            }
+        }
+        
+        async function handleRegister(e) { 
+            e.preventDefault();
+            const email = document.getElementById('reg-email').value;
+            const password = document.getElementById('reg-password').value;
+            const name = document.getElementById('reg-name').value;
+            const lastName = document.getElementById('reg-last-name').value;
+            const sex = document.getElementById('reg-sex').value;
+            const age = document.getElementById('reg-age').value;
+            const refCode = document.getElementById('reg-ref-code').value.toUpperCase().trim();
+            
+            const newUser = new User();
+            newUser.set("username", email); 
+            newUser.set("email", email);
+            newUser.set("password", password);
+            newUser.set("name", name);
+            newUser.set("lastName", lastName);
+            newUser.set("sex", sex);
+            newUser.set("age", parseInt(age));
+
+            let initialBalance = 0.00;
+            const transactionHistory = [];
+            
+            if (refCode) {
+                try {
+                    const query = new Parse.Query(User);
+                    query.equalTo('refCode', refCode);
+                    const referringUser = await query.first();
+
+                    if (referringUser) {
+                        initialBalance += REFERRAL_BONUS;
+                        transactionHistory.push({ type: 'ref_bonus_received', description: t('refBonusRec'), date: Date.now(), status: 'approved' });
+                        
+                        let referidos = referringUser.get("referrals") || [];
+                        referidos.push({ email: email, date: Date.now() });
+                        referringUser.set("referrals", referidos);
+                        referringUser.increment("balance", REFERRAL_BONUS); 
+                        
+                        let refHistory = referringUser.get("transactionHistory") || [];
+                        refHistory.push({ type: 'ref_bonus_sent', description: t('refBonusSent').replace('${email}', email), date: Date.now(), status: 'approved' });
+                        referringUser.set("transactionHistory", refHistory);
+
+                        await referringUser.save();
+                    } else {
+                        showNotification('Código de Referido inválido.', 'info');
+                    }
+                } catch (error) {
+                    console.error("Error al buscar referidor:", error);
+                }
+            }
+
+            newUser.set("balance", initialBalance); 
+            newUser.set("activeContracts", []); 
+            newUser.set("transactionHistory", transactionHistory);
+            newUser.set("refCode", generateReferralCode()); 
+            newUser.set("referrals", []); 
+
+            try {
+                await newUser.signUp(); 
+                showNotification("¡Registro exitoso! Por favor, inicia sesión.", 'success');
+                renderAuth(false);
+            } catch (error) {
+                showNotification(`Error al registrar: ${error.message}`, 'error');
+            }
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const email = document.getElementById('login-email').value;
+            const password = document.getElementById('login-password').value;
+
+            // Admin Login (Simulado)
+            if (email === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
+                userState = { ...userState, isLoggedIn: true, role: 'admin', email: ADMIN_EMAIL, balance: 99999.00 };
+                localStorage.setItem('adminLoggedIn', 'true');
+                showNotification(t('loginSuccess'), 'success');
+                renderAdminDashboard(); 
+                return;
+            }
+
+            // Client Login (Back4App)
+            try {
+                await User.logIn(email, password); 
+                await loadAndSyncUserState();
+                showNotification(t('loginSuccess'), 'success');
+                renderClientDashboard();
+            } catch (error) {
+                showNotification(`${t('loginFail')} (${error.message})`, 'error');
+            }
+        }
+        
+        async function handleLogout() {
+            try {
+                await User.logOut();
+                userState = { 
+                    isLoggedIn: false, role: 'client', email: null, balance: 0.00, activeContracts: [], 
+                    transactionHistory: [], refCode: null, referrals: [], currentLevel: CONFIG_LEVELS[0]
+                }; 
+                localStorage.removeItem('adminLoggedIn');
+                showNotification(t('logoutSuccess'), 'success');
+                renderAuth(false);
+            } catch (error) {
+                console.error("Error al cerrar sesión:", error);
+            }
+        }
+        
+        // ====================================================================
+        // === 4. LÓGICA DEL CLIENTE (INVERSIÓN, DEPÓSITO, RETIRO) ===
+        // ====================================================================
+
+        async function handleInvestment(planId) {
+            if (!userState.isLoggedIn || userState.role !== 'client') return;
+            const plan = CONFIG_PLANS.find(p => p.id === planId);
+            if (!plan) return showNotification('Plan no encontrado.', 'error');
+
+            if (userState.balance >= plan.cost) {
+                userState.balance -= plan.cost;
+                
+                const newContract = { 
+                    name: plan.name, cost: plan.cost, dailyReturn: plan.dailyReturn, duration: plan.duration, 
+                    thRate: plan.thRate, startDate: Date.now(), lastPayout: Date.now(), daysRemaining: plan.duration
+                };
+                userState.activeContracts.push(newContract);
+
+                userState.transactionHistory.push({ type: 'investment', description: `Inversión en ${plan.name} -$${plan.cost.toFixed(2)}`, date: Date.now() });
+                
+                await saveUserStateToBack4App(); // Persistencia de saldo y contratos
+
+                showNotification(`¡Inversión exitosa en ${plan.name}!`, 'success');
+            } else {
+                showNotification(`${t('insufficientBalance')} $${(plan.cost - userState.balance).toFixed(2)}`, 'error');
+            }
+        }
+        
+        async function handleDeposit(e) {
+            e.preventDefault();
+            if (!userState.isLoggedIn || userState.role !== 'client') return;
+
+            const amount = parseFloat(document.getElementById('deposit-amount').value);
+            const wallet = document.getElementById('deposit-wallet-address-input').value; // Asumo ID en el formulario
+            
+            if (isNaN(amount) || amount <= 0 || !wallet) { return showNotification('Ingresa monto y billetera válidos.', 'error'); }
+
+            try {
+                const user = User.current();
+                const newDeposit = new DepositRequest();
+                newDeposit.set("userEmail", userState.email);
+                newDeposit.set("amount", amount);
+                newDeposit.set("wallet", wallet);
+                newDeposit.set("status", "pending"); 
+                newDeposit.set("date", new Date());
+                newDeposit.set("userPointer", user); 
+
+                await newDeposit.save();
+
+                userState.transactionHistory.push({ 
+                    type: 'deposit_request', 
+                    description: t('depositSent').replace('${amount}', amount.toFixed(2)), 
+                    date: Date.now(), status: 'pending' 
+                });
+                await saveUserStateToBack4App(); 
+                
+                showNotification(`Solicitud de depósito de $${amount.toFixed(2)} creada con éxito.`, 'info');
+            } catch (error) {
+                showNotification(`Error al solicitar depósito: ${error.message}`, 'error');
+            }
+        }
+
+        async function handleWithdrawal(e) {
+            e.preventDefault();
+            if (!userState.isLoggedIn || userState.role !== 'client') return;
+
+            const amount = parseFloat(document.getElementById('withdraw-amount').value);
+            const wallet = document.getElementById('withdraw-wallet-address').value; // Asumo ID en el formulario
+
+            if (isNaN(amount) || amount < MIN_WITHDRAWAL || !wallet) {
+                return showNotification(`Monto inválido. Retiro mínimo: $${MIN_WITHDRAWAL}.`, 'error');
+            }
+            if (userState.balance < amount) {
+                return showNotification(t('insufficientBalance'), 'error');
+            }
+
+            try {
+                const user = User.current();
+                
+                // 1. Crea la solicitud de retiro (no deducimos el saldo hasta que el Admin apruebe)
+                const newWithdrawal = new WithdrawalRequest();
+                newWithdrawal.set("userEmail", userState.email);
+                newWithdrawal.set("amount", amount);
+                newWithdrawal.set("wallet", wallet);
+                newWithdrawal.set("status", "pending"); 
+                newWithdrawal.set("date", new Date());
+                newWithdrawal.set("userPointer", user); 
+
+                await newWithdrawal.save();
+                
+                // 2. Registra la solicitud en el historial local
+                userState.transactionHistory.push({ 
+                    type: 'withdrawal_request', 
+                    description: t('withdrawalSent').replace('${amount}', amount.toFixed(2)), 
+                    date: Date.now(), status: 'pending' 
+                });
+                await saveUserStateToBack4App();
+
+                showNotification(`Solicitud de retiro de $${amount.toFixed(2)} enviada con éxito.`, 'info');
+            } catch (error) {
+                showNotification(`Error al solicitar retiro: ${error.message}`, 'error');
+            }
+        }
+
+        // ====================================================================
+        // === 5. LÓGICA DEL ADMINISTRADOR (APROBACIONES) ===
+        // ====================================================================
+
+        /**
+         * 🧑‍💻 ADMIN: Procesa la aprobación de un depósito pendiente.
+         */
+        async function handleApproveDeposit(depositId) {
+            if (userState.role !== 'admin') return showNotification("Acceso denegado.", 'error');
+            try {
+                const query = new Parse.Query(DepositRequest);
+                const depositObject = await query.get(depositId);
+                
+                const amount = depositObject.get("amount");
+                const userToUpdate = await depositObject.get("userPointer").fetch();
+
+                // Acreditar saldo en el objeto User
+                userToUpdate.increment("balance", amount);
+
+                // Registrar transacción en el historial del usuario
+                let userHistory = userToUpdate.get("transactionHistory") || [];
+                userHistory.push({ type: 'deposit_approved', description: `Depósito Aprobado (ID: ${depositId}) +$${amount.toFixed(2)}`, date: Date.now(), status: 'approved' });
+                userToUpdate.set("transactionHistory", userHistory);
+                
+                await userToUpdate.save(); // Guarda el saldo y historial del cliente
+
+                // Actualizar estado de la solicitud
+                depositObject.set("status", "approved");
+                await depositObject.save();
+
+                showNotification(`Depósito de $${amount.toFixed(2)} aprobado.`, 'success');
+                renderAdminDashboard(); 
+            } catch (error) {
+                showNotification(`Error al aprobar depósito: ${error.message}`, 'error');
+            }
+        }
+
+        /**
+         * 🧑‍💻 ADMIN: Procesa la aprobación de un retiro pendiente.
+         */
+        async function handleApproveWithdrawal(withdrawalId) {
+            if (userState.role !== 'admin') return showNotification("Acceso denegado.", 'error');
+            try {
+                const query = new Parse.Query(WithdrawalRequest);
+                const withdrawalObject = await query.get(withdrawalId);
+                
+                const amount = withdrawalObject.get("amount");
+                const userToUpdate = await withdrawalObject.get("userPointer").fetch();
+                
+                // Verificar saldo antes de debitar
+                if (userToUpdate.get("balance") < amount) {
+                    throw new Error("Saldo insuficiente en la cuenta del usuario para este retiro.");
+                }
+
+                // Debitar saldo en el objeto User
+                userToUpdate.increment("balance", -amount);
+
+                // Registrar transacción en el historial del usuario
+                let userHistory = userToUpdate.get("transactionHistory") || [];
+                userHistory.push({ type: 'withdrawal_approved', description: `Retiro Aprobado (ID: ${withdrawalId}) -$${amount.toFixed(2)}`, date: Date.now(), status: 'approved' });
+                userToUpdate.set("transactionHistory", userHistory);
+                
+                await userToUpdate.save(); // Debita el saldo y guarda historial
+
+                // Actualizar estado de la solicitud
+                withdrawalObject.set("status", "approved");
+                await withdrawalObject.save();
+
+                // Actualiza ganancia de la plataforma (simulada)
+                platformState.platformTotalProfit += (amount * 0.01); // Comisión simulada del 1%
+                savePlatformState();
+
+                showNotification(`Retiro de $${amount.toFixed(2)} aprobado y saldo debitado.`, 'success');
+                renderAdminDashboard(); 
+            } catch (error) {
+                showNotification(`Error al aprobar retiro: ${error.message}`, 'error');
+            }
+        }
+        
+        // ====================================================================
+        // === 6. LÓGICA DE GANANCIAS, NIVELES Y UTILIDADES (MANTENIDAS) ===
+        // ====================================================================
+
+        function calculateUserLevel(activeContracts) {
+            const totalInvestment = activeContracts.reduce((sum, contract) => sum + (contract.cost || 0), 0);
+            let currentLevel = CONFIG_LEVELS[0];
+            for (let i = CONFIG_LEVELS.length - 1; i >= 0; i--) {
+                if (totalInvestment >= CONFIG_LEVELS[i].minInvestment) {
+                    currentLevel = CONFIG_LEVELS[i];
+                    break;
+                }
+            }
+            const nextLevelIndex = CONFIG_LEVELS.findIndex(l => l.name === currentLevel.name) + 1;
+            const nextLevel = CONFIG_LEVELS[nextLevelIndex] || null;
+            return {
+                level: currentLevel,
+                nextLevel: nextLevel,
+                investmentForNext: nextLevel ? nextLevel.minInvestment - totalInvestment : 0
+            };
+        }
+
+        function syncUserState() {
+            if (userState.isLoggedIn && userState.role === 'client') {
+                userState.levelInfo = calculateUserLevel(userState.activeContracts);
+                userState.currentLevel = userState.levelInfo.level;
+            }
+        }
+        
+        // Simplificado para actualizar las ganancias cada 1 minuto (para demo)
+        async function checkDailyEarnings() {
+            if (userState.role !== 'client' || !userState.isLoggedIn) return;
+
+            const now = Date.now();
+            let totalEarnings = 0;
+            let updatedContracts = [];
+            const checkInterval = 60 * 1000; // 1 minuto para demo
+            const msPerDay = 24 * 60 * 60 * 1000;
+            let platformProfitForThisCycle = 0;
+
+            let shouldSave = false;
+            userState.activeContracts = userState.activeContracts.filter(contract => {
+                const contractAgeDays = (now - contract.startDate) / msPerDay;
+                const daysRemaining = Math.max(0, contract.duration - contractAgeDays); 
+                
+                if (daysRemaining <= 0) {
+                     userState.balance += contract.cost; 
+                     userState.transactionHistory.push({ type: 'contract_end', description: `Contrato ${contract.name} Finalizado. Capital devuelto +$${contract.cost.toFixed(2)}`, date: now, status: 'approved' });
+                     shouldSave = true;
+                     return false; // Elimina el contrato
+                }
+
+                const lastPayout = contract.lastPayout || contract.startDate;
+                
+                if ((now - lastPayout) >= checkInterval) { 
+                    const volatilityFactor = (Math.random() * 0.1) - 0.05; 
+                    const adjustedReturn = contract.dailyReturn * (1 + volatilityFactor);
+                    const finalDailyEarning = Math.max(0, adjustedReturn / (msPerDay / checkInterval)); 
+                    
+                    totalEarnings += finalDailyEarning;
+                    platformProfitForThisCycle += (contract.cost * (contract.dailyReturn / 100)) - (finalDailyEarning * (msPerDay / checkInterval)); 
+                    
+                    contract.lastPayout = now; 
+                    shouldSave = true;
+                }
+                
+                contract.daysRemaining = daysRemaining;
+                updatedContracts.push(contract);
+                return true;
+            });
+
+            userState.activeContracts = updatedContracts;
+
+            if (totalEarnings > 0) {
+                userState.balance += totalEarnings;
+                userState.transactionHistory.push({ type: 'earnings', description: t('earningsAdded').replace('${amount}', totalEarnings.toFixed(2)), date: now });
+                platformState.platformTotalProfit += platformProfitForThisCycle;
+                savePlatformState(); 
+                
+                await saveUserStateToBack4App(); 
+                showNotification(`¡Ganancias añadidas! +$${totalEarnings.toFixed(2)}`, 'success');
+            } else if (shouldSave) {
+                 await saveUserStateToBack4App(); // Guarda si solo finalizó el contrato.
+            }
+        }
+        
+        async function fetchRealTimePrices() { /* ... (Función de precios del código original) ... */ }
+
+        // ====================================================================
+        // === 7. FUNCIONES DE RENDERING (EJEMPLOS SIMPLIFICADOS) ===
+        // ====================================================================
+
+        function renderDashboard() {
+            if (userState.isLoggedIn) {
+                userState.role === 'client' ? renderClientDashboard() : renderAdminDashboard();
+            } else {
+                renderAuth(false);
+            }
+        }
+
+        async function renderClientDashboard() {
+            if (!userState.isLoggedIn || userState.role !== 'client') return;
+            logoutBtn.classList.remove('hidden');
+            logoutBtn.textContent = t('logout');
+            
+            // --- Renderiza el Panel del Cliente (con formularios para Depósito/Retiro) ---
+            appContainer.innerHTML = `
+                <div class="space-y-8">
+                    <h2 class="text-3xl font-bold text-gray-100">${t('clientPanel')} - <span class="${userState.currentLevel.color}">${userState.currentLevel.name}</span></h2>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div class="bg-primary-dark p-6 rounded-xl shadow-lg border border-accent-crypto/30">
+                            <p class="text-gray-400">${t('myBalance')}</p>
+                            <p class="text-4xl font-extrabold text-white">$${userState.balance.toFixed(2)}</p>
+                        </div>
+                        <div class="bg-primary-dark p-6 rounded-xl shadow-lg border border-gray-700">
+                             <p class="text-gray-400">${t('contractActive')}</p>
+                            <p class="text-4xl font-extrabold text-white">${userState.activeContracts.length}</p>
+                        </div>
+                        <div class="bg-primary-dark p-6 rounded-xl shadow-lg border border-gray-700">
+                             <p class="text-gray-400">${t('referrals')}</p>
+                            <p class="text-4xl font-extrabold text-white">${userState.referrals.length}</p>
+                        </div>
+                    </div>
+                    
+                    <h3 class="text-2xl font-bold text-accent-crypto pt-4">${t('investment')}</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                        ${CONFIG_PLANS.map(plan => `
+                            <div class="bg-gray-800 p-4 rounded-lg border border-gray-700 hover:border-accent-crypto transition duration-150">
+                                <h4 class="font-bold text-lg text-accent-crypto">${plan.name} ($${plan.cost})</h4>
+                                <p class="text-sm text-gray-400">${t('dailyReturn')}: $${plan.dailyReturn.toFixed(2)}</p>
+                                <p class="text-sm text-gray-400">${t('duration')}: ${plan.duration} días</p>
+                                <button data-plan-id="${plan.id}" class="mt-3 w-full py-1 bg-accent-crypto text-gray-900 font-medium rounded hover:bg-emerald-500">${t('invest')}</button>
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                         <div class="bg-gray-800 p-6 rounded-xl">
+                            <h4 class="text-xl font-bold text-accent-crypto mb-4">${t('depositTitle')}</h4>
+                            <p class="text-sm text-gray-400 mb-2">${t('depositWallet')}: <span class="font-mono text-white">${DEPOSIT_WALLET_ADDRESS}</span></p>
+                            <form id="deposit-form" class="space-y-3">
+                                <input type="number" id="deposit-amount" placeholder="${t('depositAmount')}" min="1" required class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <input type="text" id="deposit-wallet-address-input" placeholder="Tu Billetera de Envío (para verificación)" required class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <button type="submit" class="w-full py-2 bg-accent-crypto text-gray-900 font-bold rounded hover:bg-emerald-500">${t('confirmDeposit')}</button>
+                            </form>
+                        </div>
+                        
+                        <div class="bg-gray-800 p-6 rounded-xl">
+                            <h4 class="text-xl font-bold text-red-400 mb-4">${t('withdrawTitle')}</h4>
+                            <p class="text-sm text-gray-400 mb-2">${t('minWithdrawal')}: $${MIN_WITHDRAWAL.toFixed(2)}</p>
+                            <form id="withdrawal-form" class="space-y-3">
+                                <input type="number" id="withdraw-amount" placeholder="${t('withdrawAmount')}" min="${MIN_WITHDRAWAL}" required class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <input type="text" id="withdraw-wallet-address" placeholder="${t('withdrawWallet')} (USDT/BNB)" required class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <button type="submit" class="w-full py-2 bg-red-600 text-white font-bold rounded hover:bg-red-700">${t('requestWithdrawal')}</button>
+                            </form>
+                        </div>
+                    </div>
+                    
+                    <h3 class="text-2xl font-bold text-gray-100 pt-4">${t('contractActive')}</h3>
+                    </div>
+            `;
+            // Asignar listeners
+            appContainer.querySelectorAll('[data-plan-id]').forEach(btn => {
+                btn.addEventListener('click', (e) => handleInvestment(parseInt(e.target.dataset.planId)));
+            });
+            document.getElementById('deposit-form').addEventListener('submit', handleDeposit);
+            document.getElementById('withdrawal-form').addEventListener('submit', handleWithdrawal);
+        }
+
+        async function renderAdminDashboard() {
+            if (!userState.isLoggedIn || userState.role !== 'admin') return;
+            logoutBtn.classList.remove('hidden');
+            logoutBtn.textContent = t('logout');
+
+            // --- Cargar Depósitos y Retiros Pendientes de Back4App ---
+            const depositQuery = new Parse.Query(DepositRequest);
+            depositQuery.equalTo("status", "pending");
+            depositQuery.include("userPointer"); // Incluye el objeto User asociado
+            const pendingDeposits = await depositQuery.find();
+            
+            const withdrawalQuery = new Parse.Query(WithdrawalRequest);
+            withdrawalQuery.equalTo("status", "pending");
+            withdrawalQuery.include("userPointer"); 
+            const pendingWithdrawals = await withdrawalQuery.find();
+
+            // --- Renderiza el Panel del Administrador ---
+            appContainer.innerHTML = `
+                <div class="space-y-8">
+                    <h2 class="text-3xl font-extrabold text-red-400">${t('adminPanel')}</h2>
+                    <div class="bg-primary-dark p-6 rounded-xl shadow-lg border border-gray-700">
+                        <p class="text-gray-400">${t('platformProfit')}</p>
+                        <p class="text-4xl font-extrabold text-white">$${platformState.platformTotalProfit.toFixed(2)}</p>
+                    </div>
+
+                    <h3 class="text-2xl font-bold text-accent-crypto pt-4">${t('pendingDeposits')} (${pendingDeposits.length})</h3>
+                    <div class="admin-table-container">
+                        <table class="min-w-full admin-table bg-gray-800 rounded-lg">
+                             <thead><tr class="text-left text-gray-300"><th class="py-2 px-4">${t('email')}</th><th class="py-2 px-4">${t('depositAmount')}</th><th class="py-2 px-4">Acción</th></tr></thead>
+                            <tbody>
+                                ${pendingDeposits.map(d => `
+                                    <tr class="border-t border-gray-700 hover:bg-gray-700">
+                                        <td class="py-3 px-4 text-sm text-white">${d.get('userEmail')}</td>
+                                        <td class="py-3 px-4 text-sm text-green-400">$${d.get('amount').toFixed(2)}</td>
+                                        <td class="py-3 px-4"><button data-deposit-id="${d.id}" class="admin-approve-deposit bg-accent-crypto text-gray-900 text-xs font-bold px-3 py-1 rounded hover:bg-emerald-500">${t('approve')}</button></td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                    
+                    <h3 class="text-2xl font-bold text-red-400 pt-4">${t('pendingWithdrawals')} (${pendingWithdrawals.length})</h3>
+                    <div class="admin-table-container">
+                        <table class="min-w-full admin-table bg-gray-800 rounded-lg">
+                             <thead><tr class="text-left text-gray-300"><th class="py-2 px-4">${t('email')}</th><th class="py-2 px-4">${t('withdrawAmount')}</th><th class="py-2 px-4">${t('withdrawWallet')}</th><th class="py-2 px-4">Acción</th></tr></thead>
+                            <tbody>
+                                ${pendingWithdrawals.map(w => `
+                                    <tr class="border-t border-gray-700 hover:bg-gray-700">
+                                        <td class="py-3 px-4 text-sm text-white">${w.get('userEmail')}</td>
+                                        <td class="py-3 px-4 text-sm text-red-400">-$${w.get('amount').toFixed(2)}</td>
+                                        <td class="py-3 px-4 text-sm text-gray-400 font-mono">${w.get('wallet')}</td>
+                                        <td class="py-3 px-4"><button data-withdrawal-id="${w.id}" class="admin-approve-withdrawal bg-red-600 text-white text-xs font-bold px-3 py-1 rounded hover:bg-red-700">${t('approve')}</button></td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+            // Asignar listeners de Admin
+            appContainer.querySelectorAll('.admin-approve-deposit').forEach(btn => {
+                btn.addEventListener('click', (e) => handleApproveDeposit(e.target.dataset.depositId));
+            });
+            appContainer.querySelectorAll('.admin-approve-withdrawal').forEach(btn => {
+                btn.addEventListener('click', (e) => handleApproveWithdrawal(e.target.dataset.withdrawalId));
+            });
+        }
+
+
+        // ====================================================================
+        // === 8. INICIALIZACIÓN ===
+        // ====================================================================
+
+        async function init() {
+            // Cargar estado de admin si fue logueado
+            if (localStorage.getItem('adminLoggedIn') === 'true') {
+                 userState = { ...userState, isLoggedIn: true, role: 'admin', email: ADMIN_EMAIL, balance: 99999.00 };
+            } else {
+                 await loadAndSyncUserState();
+            }
+
+            await fetchRealTimePrices();
+            renderDashboard(); 
+            
+            // Establece el chequeo de ganancias automáticas (cada minuto para demo)
+            setInterval(checkDailyEarnings, 60000); 
+
+            logoutBtn.addEventListener('click', handleLogout);
+        }
+
+        init();
+    </script>
+</body>
+</html>
